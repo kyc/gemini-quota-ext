@@ -1,0 +1,21 @@
+{
+  "name": "gemini-quota-ext",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Chrome MV3 extension scaffold for tracking Gemini quota usage",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/build.mjs && playwright test",
+    "icons": "node scripts/icons.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/chrome": "0.3.9",
+    "@types/node": "26.6.11",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  }
+}

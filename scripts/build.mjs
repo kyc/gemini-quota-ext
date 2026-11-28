@@ -1,0 +1,66 @@
+#!/usr/bin/env node
+// 构建 dist/：三个入口分别打包（content/popup 为 IIFE，background 为 ESM），再拷贝静态资源。
+import { build, context } from 'esbuild';
+import { cp, mkdir, rm } from 'node:fs/promises';
+import path from 'node:path';
+
+const root = process.cwd();
+const dist = path.join(root, 'dist');
+const watch = process.argv.includes('--watch');
+
+/** @type {{entry: string, file: string, format: 'iife' | 'esm'}[]} */
+const entries = [
+  { entry: 'src/background/index.ts', file: 'background.js', format: 'esm' },
+  { entry: 'src/content/index.ts', file: 'content.js', format: 'iife' },
+  { entry: 'src/popup/index.ts', file: 'popup.js', format: 'iife' },
+];
+
+const common = {
+  bundle: true,
+  platform: 'browser',
+  target: 'chrome120',
+  format: 'iife',
+  sourcemap: false,
+  logLevel: 'info',
+};
+
+async function copyStatic() {
+  await mkdir(path.join(dist, 'icons'), { recursive: true });
+  await cp(path.join(root, 'manifest.json'), path.join(dist, 'manifest.json'));
+  await cp(path.join(root, 'src/popup/index.html'), path.join(dist, 'popup.html'));
+  await cp(path.join(root, 'src/popup/popup.css'), path.join(dist, 'popup.css'));
+  await cp(path.join(root, 'icons'), path.join(dist, 'icons'), { recursive: true });
+}
+
+if (watch) {
+  await mkdir(dist, { recursive: true });
+  await copyStatic();
+
+  const contexts = await Promise.all(
+    entries.map((item) =>
+      context({
+        ...common,
+        entryPoints: [item.entry],
+        outfile: path.join(dist, item.file),
+        format: item.format,
+      }),
+    ),
+  );
+  await Promise.all(contexts.map((ctx) => ctx.watch()));
+  console.log('[build] watching for changes…');
+} else {
+  await rm(dist, { recursive: true, force: true });
+  await mkdir(dist, { recursive: true });
+  await copyStatic();
+  await Promise.all(
+    entries.map((item) =>
+      build({
+        ...common,
+        entryPoints: [item.entry],
+        outfile: path.join(dist, item.file),
+        format: item.format,
+      }),
+    ),
+  );
+  console.log('[build] dist/ ready');
+}

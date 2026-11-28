@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gemini Quota</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="card">
+      <header>
+        <h1>Gemini Quota</h1>
+        <p class="sub">MV3 脚手架 · 配额逻辑待接入</p>
+      </header>
+
+      <dl class="stats">
+        <div>
+          <dt>计数</dt>
+          <dd id="count">—</dd>
+        </div>
+        <div>
+          <dt>最近一次</dt>
+          <dd id="last">—</dd>
+        </div>
+      </dl>
+
+      <button id="ping" type="button">记录一次</button>
+      <p id="hint" class="hint" role="status" aria-live="polite"></p>
+    </main>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
