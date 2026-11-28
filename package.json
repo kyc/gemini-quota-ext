@@ -5,6 +5,14 @@
   "type": "module",
   "license": "MIT",
   "description": "Chrome MV3 extension that displays Gemini weekly and 5-hour quota usage in the popup",
+  "homepage": "https://github.com/kyc/gemini-quota-ext#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kyc/gemini-quota-ext.git"
+  },
+  "bugs": {
+    "url": "https://github.com/kyc/gemini-quota-ext/issues"
+  },
   "keywords": ["chrome-extension", "manifest-v3", "gemini", "quota"],
   "engines": {
     "node": ">=20"
