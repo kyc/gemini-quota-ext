@@ -14,6 +14,7 @@ GET https://gemini.google.com/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/ex
 ```
 
 - 同源 GET，鉴权**只靠 Cookie**（浏览器自动带）。
+- 多账号页面（如 `https://gemini.google.com/u/1/app`）需在路径前保留 `/u/<n>` 前缀，即 `https://gemini.google.com/u/<n>/_/BardChatUi/...`，否则默认命中 `/u/0` 账号。
 - 不需要 `x-browser-validation`、`x-client-data`、`at=` 之类自定义头——实测裸
   `fetch(url, { credentials: 'include' })` 返回 200、6837 字节、数据完整。
 - 因此 content script 直接 fetch 即可，不需要 background 代发，也不需要 `scripting` 权限。
@@ -114,7 +115,8 @@ https://gemini.google.com/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/execut
 |---|---|
 | `query_signature` 被改坏 | **HTTP 404** + Google 的错误页 HTML（不是 JSON error）。说明签名轮换可以直接用 404 识别。 |
 | variables 不完整 | 200，但没有 `getUsageInfo`（容易被误判成「用量为 0」，必须显式判空）。 |
-| 未登录 / Cookie 失效 | 预期没有 `viewer`，需按「未登录」处理（未实测）。 |
+| 部分 GraphQL `errors` | 该 persisted query 捆绑了 upsell 推荐字段；解析时应优先提取有效的 `getUsageInfo`，仅在缺失时才由 `errors` 归因。 |
+| 未登录 / Cookie 失效 | 预期没有 `viewer` 或返回登录页 HTML，需按「无数据 / 获取失败」处理（未实测）。 |
 
 ## 风险与建议
 
