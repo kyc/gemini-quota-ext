@@ -1,16 +1,16 @@
-/** 扩展内部消息协议：改动时先改这里的类型，再改两端实现。 */
+/** popup / background / content script 之间的消息协议。 */
 
-export const STORAGE_COUNT_KEY = 'pingCount';
-export const STORAGE_LAST_PING_KEY = 'lastPingAt';
+/** popup → background：刷新所有 Gemini 标签页里的用量。 */
+export type RefreshRequest = { type: 'refresh-usage' };
 
-export type PingRequest = { type: 'ping' };
-export type PingReply = { count: number; at: number };
+/** background → content script：就地刷新（同一个载荷）。 */
+export type RefreshContentRequest = { type: 'refresh-usage' };
 
-export type Request = PingRequest;
-export type Reply = PingReply;
+export type RefreshReply = {
+  /** 有多少个标签页成功响应。 */
+  refreshed: number;
+  /** 找到了多少个 Gemini 标签页。 */
+  tabs: number;
+};
 
-export async function readCount(): Promise<number> {
-  const stored = await chrome.storage.local.get(STORAGE_COUNT_KEY);
-  const value = stored[STORAGE_COUNT_KEY];
-  return typeof value === 'number' ? value : 0;
-}
+export const REFRESH_MESSAGE: RefreshRequest = { type: 'refresh-usage' };

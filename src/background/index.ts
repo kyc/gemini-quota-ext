@@ -1,41 +1,36 @@
-import {
-  readCount,
-  STORAGE_COUNT_KEY,
-  STORAGE_LAST_PING_KEY,
-  type PingReply,
-  type Request,
-} from '../shared/messages';
+import { REFRESH_MESSAGE, type RefreshReply } from '../shared/messages';
 
-// MV3 service worker 会被随时挂起，任何状态都放 chrome.storage，不要放模块级变量。
-
-chrome.runtime.onInstalled.addListener(() => {
-  void (async () => {
-    const stored = await chrome.storage.local.get(STORAGE_COUNT_KEY);
-    if (typeof stored[STORAGE_COUNT_KEY] !== 'number') {
-      await chrome.storage.local.set({ [STORAGE_COUNT_KEY]: 0 });
-    }
-  })();
-});
+// background 只做转发：用量接口要的是页面同源请求携带的 Cookie，
+// 在 Service Worker 里跨站请求并不等价（SameSite 限制），所以抓取放在 content script。
 
 chrome.runtime.onMessage.addListener(
   (
-    message: Request,
+    message: { type?: string } | undefined,
     _sender: chrome.runtime.MessageSender,
-    sendResponse: (reply: PingReply) => void,
+    sendResponse: (reply: RefreshReply) => void,
   ): boolean => {
-    if (message?.type !== 'ping') return false;
+    if (message?.type !== REFRESH_MESSAGE.type) return false;
 
     void (async () => {
-      const count = (await readCount()) + 1;
-      const at = Date.now();
-      await chrome.storage.local.set({
-        [STORAGE_COUNT_KEY]: count,
-        [STORAGE_LAST_PING_KEY]: at,
+      const tabs = await chrome.tabs.query({ url: ['https://gemini.google.com/*'] });
+      const replies = await Promise.all(
+        tabs.map(async (tab) => {
+          if (tab.id === undefined) return null;
+          try {
+            // content script 刷新成功会返回快照，失败/未注入则返回 null 或抛错。
+            return (await chrome.tabs.sendMessage(tab.id, REFRESH_MESSAGE)) ?? null;
+          } catch {
+            return null;
+          }
+        }),
+      );
+
+      sendResponse({
+        refreshed: replies.filter((reply) => reply !== null).length,
+        tabs: tabs.length,
       });
-      sendResponse({ count, at });
     })();
 
-    // 必须同步返回 true，否则异步 sendResponse 会因为通道关闭而丢失。
     return true;
   },
 );

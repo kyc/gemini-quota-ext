@@ -1,11 +1,51 @@
+import {
+  chromium,
+  test as base,
+  expect,
+  type BrowserContext,
+  type Page,
+  type Route,
+} from '@playwright/test';
 import path from 'node:path';
-
-import { chromium, test as base, expect, type BrowserContext } from '@playwright/test';
 
 // Chrome / Edge 新版移除了 --load-extension 侧载开关，必须用 Playwright 自带的
 // Chromium（Chrome for Testing，channel: 'chromium'），不能用系统 Chrome。
 // Playwright 以配置文件所在目录为 cwd 运行。
 const extensionPath = path.resolve(process.cwd(), 'dist');
+
+const FAKE_PAGE = '<!doctype html><html lang="zh-CN"><body><h1>fake gemini</h1></body></html>';
+
+function usagePayload(weeklyUsed: number): unknown {
+  return [
+    {
+      data: {
+        viewer: {
+          rpcs: {
+            getUsageInfo: {
+              subscriptionTier: 'TIER0',
+              advancedSettings: null,
+              useOverageAiCredits: false,
+              pools: [
+                {
+                  poolType: 'GXU_WEEKLY',
+                  percentageUsed: weeklyUsed,
+                  gxu: { windowRefreshesAt: '2026-12-01T00:00:00Z' },
+                },
+                {
+                  poolType: 'GXU_FIVE_HOURLY',
+                  percentageUsed: 0,
+                  gxu: { windowRefreshesAt: '2026-11-28T12:00:00Z' },
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+  ];
+}
+
+const USAGE_WITHOUT_INFO = [{ data: { viewer: { rpcs: {} } } }];
 
 export const test = base.extend<{ context: BrowserContext; extensionId: string }>({
   context: async ({}, use) => {
@@ -28,31 +68,86 @@ export const test = base.extend<{ context: BrowserContext; extensionId: string }
 
 export { expect };
 
+const isUsageRequest = (url: URL): boolean => url.pathname.endsWith('/executeQuery');
+
+type UsageResponder = (route: Route, call: number) => Promise<void>;
+
+/** 打开一个被路由拦截的假 Gemini 页面，content script 会照常注入并请求用量接口。 */
+async function openFakeGemini(page: Page, respond: UsageResponder): Promise<void> {
+  let calls = 0;
+
+  await page.route('https://gemini.google.com/app', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: FAKE_PAGE }),
+  );
+  await page.route(isUsageRequest, async (route) => {
+    calls += 1;
+    await respond(route, calls);
+  });
+
+  await page.goto('https://gemini.google.com/app');
+}
+
+async function openPopup(context: BrowserContext, extensionId: string): Promise<Page> {
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId}/popup.html`);
+  return popup;
+}
+
+const fulfillJson = (route: Route, payload: unknown) =>
+  route.fulfill({
+    status: 200,
+    contentType: 'application/json; charset=utf-8',
+    body: JSON.stringify(payload),
+  });
+
 test('扩展加载并注册 service worker', async ({ extensionId }) => {
   expect(extensionId).toMatch(/^[a-p]{32}$/);
 });
 
-test('popup 读取计数，并能通过消息让 background 自增', async ({ context, extensionId }) => {
+test('popup 显示真实配额（每周 1%、5 小时 0%）', async ({ context, extensionId }) => {
   const page = await context.newPage();
-  await page.goto(`chrome-extension://${extensionId}/popup.html`);
+  await openFakeGemini(page, (route) => fulfillJson(route, usagePayload(0.0085)));
 
-  await expect(page.locator('#count')).toHaveText('0');
-  await page.click('#ping');
-  await expect(page.locator('#count')).toHaveText('1');
-  await expect(page.locator('#hint')).toHaveText('已记录');
+  const popup = await openPopup(context, extensionId);
+  await expect(popup.locator('#tier')).toHaveText('免费版');
+  await expect(popup.locator('#weekly-percent')).toHaveText('1%');
+  await expect(popup.locator('#five-percent')).toHaveText('0%');
+  await expect(popup.locator('#weekly-bar')).toHaveAttribute('aria-valuenow', '1');
 });
 
-test('content script 注入 gemini 页面', async ({ context }) => {
+test('接口签名失效时给出明确提示，而不是显示 0%', async ({ context, extensionId }) => {
   const page = await context.newPage();
-  // 用路由拦截离线伪造页面：URL 仍匹配 manifest 的 matches，content script 会注入。
-  await page.route('https://gemini.google.com/**', (route) =>
+  await openFakeGemini(page, (route) =>
     route.fulfill({
-      status: 200,
+      status: 404,
       contentType: 'text/html; charset=utf-8',
-      body: '<!doctype html><html><body><h1>fake gemini</h1></body></html>',
+      body: '<!doctype html><title>Error 404</title>',
     }),
   );
 
-  await page.goto('https://gemini.google.com/app');
-  await expect(page.locator('html')).toHaveAttribute('data-gemini-quota', 'ready');
+  const popup = await openPopup(context, extensionId);
+  await expect(popup.locator('#status')).toContainText('接口签名已失效');
+  await expect(popup.locator('#weekly-percent')).toHaveText('—');
+});
+
+test('响应缺少 getUsageInfo 时按“无数据”处理，不显示 0%', async ({ context, extensionId }) => {
+  const page = await context.newPage();
+  await openFakeGemini(page, (route) => fulfillJson(route, USAGE_WITHOUT_INFO));
+
+  const popup = await openPopup(context, extensionId);
+  await expect(popup.locator('#status')).toContainText('没有返回用量数据');
+  await expect(popup.locator('#weekly-percent')).toHaveText('—');
+});
+
+test('点击刷新会重新拉取并更新数值', async ({ context, extensionId }) => {
+  const page = await context.newPage();
+  await openFakeGemini(page, (route, call) =>
+    fulfillJson(route, usagePayload(call === 1 ? 0.0085 : 0.5)),
+  );
+
+  const popup = await openPopup(context, extensionId);
+  await expect(popup.locator('#weekly-percent')).toHaveText('1%');
+
+  await popup.click('#refresh');
+  await expect(popup.locator('#weekly-percent')).toHaveText('50%');
 });

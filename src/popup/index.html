@@ -10,22 +10,55 @@
     <main class="card">
       <header>
         <h1>Gemini Quota</h1>
-        <p class="sub">MV3 脚手架 · 配额逻辑待接入</p>
+        <p class="sub" id="tier">—</p>
       </header>
 
-      <dl class="stats">
-        <div>
-          <dt>计数</dt>
-          <dd id="count">—</dd>
+      <section class="pool" data-pool="weekly">
+        <div class="pool-head">
+          <span class="pool-name">每周限额</span>
+          <strong class="percent" id="weekly-percent">—</strong>
         </div>
-        <div>
-          <dt>最近一次</dt>
-          <dd id="last">—</dd>
+        <div
+          class="bar"
+          id="weekly-bar"
+          role="progressbar"
+          aria-label="每周限额已使用"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="0"
+        >
+          <span class="bar-fill"></span>
         </div>
-      </dl>
+        <p class="reset" id="weekly-reset">重置：—</p>
+      </section>
 
-      <button id="ping" type="button">记录一次</button>
-      <p id="hint" class="hint" role="status" aria-live="polite"></p>
+      <section class="pool" data-pool="five-hour">
+        <div class="pool-head">
+          <span class="pool-name">5 小时窗口</span>
+          <strong class="percent" id="five-percent">—</strong>
+        </div>
+        <div
+          class="bar"
+          id="five-bar"
+          role="progressbar"
+          aria-label="5 小时窗口已使用"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="0"
+        >
+          <span class="bar-fill"></span>
+        </div>
+        <p class="reset" id="five-reset">重置：—</p>
+      </section>
+
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+
+      <div class="actions">
+        <button id="refresh" type="button">刷新</button>
+        <button id="open-usage" type="button" class="ghost">打开用量页面</button>
+      </div>
+
+      <p class="hint" id="updated"></p>
     </main>
 
     <script src="popup.js"></script>

@@ -9,6 +9,8 @@
     "dev": "node scripts/build.mjs --watch",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/build.mjs && playwright test",
+    "package": "node scripts/build.mjs && node scripts/package.mjs",
+    "screenshot": "node scripts/screenshot.mjs",
     "icons": "node scripts/icons.mjs"
   },
   "devDependencies": {
