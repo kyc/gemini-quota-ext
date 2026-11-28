@@ -15,6 +15,9 @@ const extensionPath = path.resolve(process.cwd(), 'dist');
 
 const FAKE_PAGE = '<!doctype html><html lang="zh-CN"><body><h1>fake gemini</h1></body></html>';
 
+const futureIso = (hoursFromNow: number): string =>
+  new Date(Date.now() + hoursFromNow * 3_600_000).toISOString();
+
 function usagePayload(weeklyUsed: number): unknown {
   return [
     {
@@ -29,12 +32,12 @@ function usagePayload(weeklyUsed: number): unknown {
                 {
                   poolType: 'GXU_WEEKLY',
                   percentageUsed: weeklyUsed,
-                  gxu: { windowRefreshesAt: '2026-12-01T00:00:00Z' },
+                  gxu: { windowRefreshesAt: futureIso(96) },
                 },
                 {
                   poolType: 'GXU_FIVE_HOURLY',
                   percentageUsed: 0,
-                  gxu: { windowRefreshesAt: '2026-11-28T12:00:00Z' },
+                  gxu: { windowRefreshesAt: futureIso(3) },
                 },
               ],
             },
@@ -73,10 +76,15 @@ const isUsageRequest = (url: URL): boolean => url.pathname.endsWith('/executeQue
 type UsageResponder = (route: Route, call: number) => Promise<void>;
 
 /** 打开一个被路由拦截的假 Gemini 页面，content script 会照常注入并请求用量接口。 */
-async function openFakeGemini(page: Page, respond: UsageResponder): Promise<void> {
+async function openFakeGemini(
+  page: Page,
+  respond: UsageResponder,
+  pathname = '/app',
+): Promise<void> {
   let calls = 0;
+  const targetUrl = `https://gemini.google.com${pathname}`;
 
-  await page.route('https://gemini.google.com/app', (route) =>
+  await page.route(targetUrl, (route) =>
     route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: FAKE_PAGE }),
   );
   await page.route(isUsageRequest, async (route) => {
@@ -84,7 +92,7 @@ async function openFakeGemini(page: Page, respond: UsageResponder): Promise<void
     await respond(route, calls);
   });
 
-  await page.goto('https://gemini.google.com/app');
+  await page.goto(targetUrl);
 }
 
 async function openPopup(context: BrowserContext, extensionId: string): Promise<Page> {
@@ -212,6 +220,77 @@ test('60 秒内重复打开的标签页跳过接口请求', async ({ context, ex
     return fulfillJson(route, usagePayload(0.5));
   });
 
-  await second.waitForTimeout(800);
+  // 关闭第一个标签页后再手动刷新：若 second 的 content script 已注入且自动加载跳过了请求，
+  // 手动刷新前 calls 应仍为 1，刷新后由 second 应答使 calls 变为 2 并更新为 50%。
+  await first.close();
   expect(calls.count).toBe(1);
+
+  await popup.click('#refresh');
+  await expect(popup.locator('#weekly-percent')).toHaveText('50%');
+  expect(calls.count).toBe(2);
+});
+
+test('没有打开 Gemini 标签页时点击刷新给出明确提示', async ({ context, extensionId }) => {
+  const popup = await openPopup(context, extensionId);
+  await popup.click('#refresh');
+  await expect(popup.locator('#hint')).toContainText('没有打开的 Gemini 标签页');
+});
+
+test('多个 Gemini 标签页打开时手动刷新只发一次接口请求', async ({ context, extensionId }) => {
+  let totalCalls = 0;
+
+  const first = await context.newPage();
+  await openFakeGemini(first, (route) => {
+    totalCalls += 1;
+    return fulfillJson(route, usagePayload(0.0085));
+  });
+
+  const popup = await openPopup(context, extensionId);
+  await expect(popup.locator('#weekly-percent')).toHaveText('1%');
+  expect(totalCalls).toBe(1);
+
+  const second = await context.newPage();
+  await openFakeGemini(second, (route) => {
+    totalCalls += 1;
+    return fulfillJson(route, usagePayload(0.25));
+  });
+
+  await popup.click('#refresh');
+  await expect(popup.locator('#hint')).toHaveText('已刷新 1 个标签页。');
+  expect(totalCalls).toBe(2);
+});
+
+test('已有有效快照后遇到瞬时 500 错误，保留上次数值并显示错误状态', async ({
+  context,
+  extensionId,
+}) => {
+  const page = await context.newPage();
+  await openFakeGemini(page, (route, call) => {
+    if (call === 1) return fulfillJson(route, usagePayload(0.14));
+    return route.fulfill({ status: 500, contentType: 'text/plain', body: 'Internal Error' });
+  });
+
+  const popup = await openPopup(context, extensionId);
+  await expect(popup.locator('#weekly-percent')).toHaveText('14%');
+
+  await popup.click('#refresh');
+  await expect(popup.locator('#status')).toContainText('HTTP 500');
+  await expect(popup.locator('#weekly-percent')).toHaveText('14%');
+});
+
+test('副账号路径 /u/1/app 请求对应的 /u/1/ 接口前缀', async ({ context, extensionId }) => {
+  let requestedPath = '';
+  const page = await context.newPage();
+  await openFakeGemini(
+    page,
+    (route) => {
+      requestedPath = new URL(route.request().url()).pathname;
+      return fulfillJson(route, usagePayload(0.28));
+    },
+    '/u/1/app',
+  );
+
+  const popup = await openPopup(context, extensionId);
+  await expect(popup.locator('#weekly-percent')).toHaveText('28%');
+  expect(requestedPath.startsWith('/u/1/_/BardChatUi/')).toBe(true);
 });

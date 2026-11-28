@@ -20,17 +20,18 @@ const common = {
   bundle: true,
   platform: 'browser',
   target: 'chrome120',
-  format: 'iife',
   sourcemap: false,
   logLevel: 'info',
 };
 
 async function copyStatic() {
-  await mkdir(path.join(dist, 'icons'), { recursive: true });
+  const distIcons = path.join(dist, 'icons');
+  await rm(distIcons, { recursive: true, force: true });
+  await mkdir(distIcons, { recursive: true });
   await cp(path.join(root, 'manifest.json'), path.join(dist, 'manifest.json'));
   await cp(path.join(root, 'src/popup/index.html'), path.join(dist, 'popup.html'));
   await cp(path.join(root, 'src/popup/popup.css'), path.join(dist, 'popup.css'));
-  await cp(path.join(root, 'icons'), path.join(dist, 'icons'), { recursive: true });
+  await cp(path.join(root, 'icons'), distIcons, { recursive: true });
 }
 
 /**
@@ -49,19 +50,27 @@ function watchStatic() {
     }, 80);
   };
 
-  watchFs(path.join(root, 'src/popup'), { recursive: true }, (_event, filename) => {
-    if (filename === null || /\.(html|css)$/.test(filename)) schedule();
-  });
-  watchFs(path.join(root, 'icons'), { recursive: true }, schedule);
-  watchFs(root, (_event, filename) => {
-    if (filename === 'manifest.json') schedule();
-  });
+  const watchers = [
+    watchFs(path.join(root, 'src/popup'), { recursive: true }, (_event, filename) => {
+      if (filename === null || /\.(html|css)$/.test(filename)) schedule();
+    }),
+    watchFs(path.join(root, 'icons'), { recursive: true }, schedule),
+    watchFs(root, (_event, filename) => {
+      if (filename === null || filename === 'manifest.json') schedule();
+    }),
+  ];
+
+  return () => {
+    clearTimeout(timer);
+    for (const watcher of watchers) watcher.close();
+  };
 }
 
 if (watch) {
+  await rm(dist, { recursive: true, force: true });
   await mkdir(dist, { recursive: true });
   await copyStatic();
-  watchStatic();
+  const stopStaticWatch = watchStatic();
 
   const contexts = await Promise.all(
     entries.map((item) =>
@@ -75,6 +84,14 @@ if (watch) {
   );
   await Promise.all(contexts.map((ctx) => ctx.watch()));
   console.log('[build] watching for changes…');
+
+  const shutdown = async () => {
+    stopStaticWatch();
+    await Promise.all(contexts.map((ctx) => ctx.dispose()));
+    process.exit(0);
+  };
+  process.once('SIGINT', () => void shutdown());
+  process.once('SIGTERM', () => void shutdown());
 } else {
   await rm(dist, { recursive: true, force: true });
   await mkdir(dist, { recursive: true });

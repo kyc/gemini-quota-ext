@@ -1,9 +1,10 @@
 import { REFRESH_MESSAGE, type RefreshAck } from '../shared/messages';
 import {
   parseUsageResponse,
-  USAGE_ENDPOINT,
   USAGE_FRESH_MS,
   USAGE_STATE_KEY,
+  usageEndpointForPath,
+  type UsageSnapshot,
   type UsageState,
 } from '../shared/usage';
 
@@ -12,16 +13,29 @@ import {
 
 const ERROR_ACK: RefreshAck = { kind: 'error' };
 const OK_ACK: RefreshAck = { kind: 'ok' };
+const FETCH_TIMEOUT_MS = 15_000;
 
 let inFlight: Promise<RefreshAck> | null = null;
+
+function stateFetchedAt(state: UsageState): number {
+  return state.kind === 'ok' ? state.snapshot.fetchedAt : state.fetchedAt;
+}
+
+function previousSnapshotOf(state: UsageState | undefined): UsageSnapshot | undefined {
+  if (!state) return undefined;
+  if (state.kind === 'ok') return state.snapshot;
+  if (state.kind === 'error' || state.kind === 'signature-expired') return state.lastSnapshot;
+  return undefined;
+}
 
 async function resolveState(): Promise<UsageState> {
   const fetchedAt = Date.now();
 
   try {
-    const response = await fetch(USAGE_ENDPOINT, {
+    const response = await fetch(usageEndpointForPath(window.location.pathname), {
       credentials: 'include',
       headers: { accept: 'application/json' },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
 
     if (response.status === 404) {
@@ -37,11 +51,13 @@ async function resolveState(): Promise<UsageState> {
     if (result.kind === 'no-data') return { kind: 'no-data', fetchedAt };
     return { kind: 'error', message: result.message, fetchedAt };
   } catch (error) {
-    return {
-      kind: 'error',
-      message: error instanceof Error ? error.message : String(error),
-      fetchedAt,
-    };
+    const message =
+      error instanceof DOMException && error.name === 'TimeoutError'
+        ? '请求超时'
+        : error instanceof Error
+          ? error.message
+          : String(error);
+    return { kind: 'error', message, fetchedAt };
   }
 }
 
@@ -50,36 +66,57 @@ async function fetchUsage(): Promise<RefreshAck> {
   const state = await resolveState();
 
   try {
-    await chrome.storage.local.set({ [USAGE_STATE_KEY]: state });
-  } catch {
+    const stored = await chrome.storage.local.get(USAGE_STATE_KEY);
+    const prev = stored[USAGE_STATE_KEY] as UsageState | undefined;
+
+    // 避免较慢的旧请求覆盖其他标签页刚写入的新状态。
+    if (prev && stateFetchedAt(prev) > stateFetchedAt(state)) {
+      return { kind: prev.kind };
+    }
+
+    const nextState: UsageState =
+      state.kind === 'error' || state.kind === 'signature-expired'
+        ? { ...state, lastSnapshot: previousSnapshotOf(prev) }
+        : state;
+
+    await chrome.storage.local.set({ [USAGE_STATE_KEY]: nextState });
+  } catch (error) {
     // 写失败不影响本次应答；popup 会继续显示上一次的快照。
+    console.warn('[gemini-quota] storage 写入失败:', error);
   }
 
   return { kind: state.kind };
 }
 
-/** 页面自动触发时，若 60s 内已有成功快照就跳过请求，避免多标签页重复打接口。 */
-async function fetchUsageIfStale(): Promise<RefreshAck> {
-  try {
-    const stored = await chrome.storage.local.get(USAGE_STATE_KEY);
-    const state = stored[USAGE_STATE_KEY] as UsageState | undefined;
-    if (state?.kind === 'ok' && Date.now() - state.snapshot.fetchedAt < USAGE_FRESH_MS) {
-      return OK_ACK;
-    }
-  } catch {
-    // 读失败就走正常拉取。
-  }
-  return fetchUsage();
-}
-
-function refresh(force: boolean): Promise<RefreshAck> {
-  // 页面加载和 popup 手动刷新可能同时触发，合并成一次请求。
+function runFetch(): Promise<RefreshAck> {
   if (!inFlight) {
-    inFlight = (force ? fetchUsage() : fetchUsageIfStale()).finally(() => {
+    inFlight = fetchUsage().finally(() => {
       inFlight = null;
     });
   }
   return inFlight;
+}
+
+/**
+ * 发起刷新。
+ * - 仅在真正进入网络请求时合并 inFlight，避免手动 force 刷新被自动刷新的缓存检查吞并。
+ */
+async function refresh(force: boolean): Promise<RefreshAck> {
+  if (!force) {
+    if (inFlight) return inFlight;
+
+    try {
+      const stored = await chrome.storage.local.get(USAGE_STATE_KEY);
+      const state = stored[USAGE_STATE_KEY] as UsageState | undefined;
+      if (state?.kind === 'ok' && Date.now() - state.snapshot.fetchedAt < USAGE_FRESH_MS) {
+        return OK_ACK;
+      }
+    } catch {
+      // 读失败就走正常拉取。
+    }
+  }
+
+  return runFetch();
 }
 
 chrome.runtime.onMessage.addListener(

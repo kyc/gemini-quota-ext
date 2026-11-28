@@ -1,5 +1,11 @@
 import { REFRESH_MESSAGE, type RefreshReply } from '../shared/messages';
-import { USAGE_STATE_KEY, type UsagePool, type UsageSnapshot, type UsageState } from '../shared/usage';
+import {
+  toDisplayPercent,
+  USAGE_STATE_KEY,
+  type UsagePool,
+  type UsageSnapshot,
+  type UsageState,
+} from '../shared/usage';
 
 function must<T extends Element>(selector: string): T {
   const element = document.querySelector<T>(selector);
@@ -19,6 +25,7 @@ const TIER_LABELS: Record<string, string> = {
 };
 
 interface PoolView {
+  section: HTMLElement;
   percent: HTMLElement;
   bar: HTMLElement;
   fill: HTMLElement;
@@ -26,10 +33,12 @@ interface PoolView {
 }
 
 function poolView(key: 'weekly' | 'five-hour'): PoolView {
+  const section = must<HTMLElement>(`.pool[data-pool="${key}"]`);
   const bar = must<HTMLElement>(`#${key === 'weekly' ? 'weekly' : 'five'}-bar`);
   const fill = bar.querySelector<HTMLElement>('.bar-fill');
   if (!fill) throw new Error('进度条缺少 .bar-fill');
   return {
+    section,
     percent: must<HTMLElement>(`#${key === 'weekly' ? 'weekly' : 'five'}-percent`),
     bar,
     fill,
@@ -42,10 +51,18 @@ const views = {
   'five-hour': poolView('five-hour'),
 };
 
+function usageLevel(percent: number): 'normal' | 'warn' | 'danger' {
+  if (percent >= 90) return 'danger';
+  if (percent >= 70) return 'warn';
+  return 'normal';
+}
+
 function clearPool(view: PoolView): void {
+  view.section.dataset.level = 'normal';
   view.percent.textContent = '—';
   view.fill.style.width = '0%';
-  view.bar.setAttribute('aria-valuenow', '0');
+  delete view.fill.dataset.nonzero;
+  view.bar.removeAttribute('aria-valuenow');
   view.bar.removeAttribute('aria-valuetext');
   view.reset.textContent = '重置：—';
 }
@@ -57,9 +74,15 @@ function renderPool(view: PoolView, pool: UsagePool | undefined): void {
   }
 
   // Gemini 自己的界面是向上取整显示的（0.85% 显示 1%），这里保持一致。
-  const percent = Math.ceil(pool.percentageUsed * 100);
+  const percent = toDisplayPercent(pool.percentageUsed);
+  view.section.dataset.level = usageLevel(percent);
   view.percent.textContent = `${percent}%`;
   view.fill.style.width = `${Math.min(100, Math.max(0, pool.percentageUsed * 100))}%`;
+  if (percent > 0) {
+    view.fill.dataset.nonzero = 'true';
+  } else {
+    delete view.fill.dataset.nonzero;
+  }
   view.bar.setAttribute('aria-valuenow', String(percent));
   view.bar.setAttribute('aria-valuetext', `已使用 ${percent}%`);
   view.reset.textContent = formatReset(pool.windowRefreshesAt);
@@ -81,6 +104,7 @@ function formatReset(iso: string | null): string {
 }
 
 function formatRelative(deltaMs: number): string {
+  if (deltaMs <= -60_000) return '已重置';
   if (deltaMs <= 0) return '即将重置';
   const minutes = Math.floor(deltaMs / 60_000);
   if (minutes < 60) return `${Math.max(1, minutes)} 分钟后`;
@@ -90,11 +114,29 @@ function formatRelative(deltaMs: number): string {
     const rest = minutes % 60;
     return rest === 0 ? `${hours} 小时后` : `${hours} 小时 ${rest} 分后`;
   }
-  return `${Math.floor(hours / 24)} 天后`;
+  const days = Math.floor(hours / 24);
+  const restHours = hours % 24;
+  return restHours === 0 ? `${days} 天后` : `${days} 天 ${restHours} 小时后`;
 }
 
 function formatClock(timestamp: number): string {
-  return new Date(timestamp).toLocaleTimeString('zh-CN', { hour12: false });
+  const date = new Date(timestamp);
+  const now = new Date();
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+
+  if (sameDay) {
+    return date.toLocaleTimeString('zh-CN', { hour12: false });
+  }
+  return date.toLocaleString('zh-CN', {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 }
 
 /** 已知档位用中文名；其他 TIER 编号兜底成「付费版（TIERn）」，不直接甩英文枚举。 */
@@ -105,21 +147,40 @@ function tierLabel(tier: string): string {
   return tier;
 }
 
-function renderSnapshot(snapshot: UsageSnapshot): void {
+function renderPoolsFromSnapshot(snapshot: UsageSnapshot): boolean {
   const byType = new Map(snapshot.pools.map((pool) => [pool.poolType, pool]));
-  renderPool(views.weekly, byType.get('GXU_WEEKLY'));
-  renderPool(views['five-hour'], byType.get('GXU_FIVE_HOURLY'));
-
+  const weekly = byType.get('GXU_WEEKLY');
+  const fiveHour = byType.get('GXU_FIVE_HOURLY');
+  renderPool(views.weekly, weekly);
+  renderPool(views['five-hour'], fiveHour);
   tierEl.textContent = tierLabel(snapshot.subscriptionTier);
-  statusEl.textContent = '';
-  statusEl.className = 'status';
+  return Boolean(weekly || fiveHour);
+}
+
+function renderSnapshot(snapshot: UsageSnapshot): void {
+  const hasKnownPool = renderPoolsFromSnapshot(snapshot);
+  if (!hasKnownPool) {
+    statusEl.textContent = '接口返回了未知的限额类型，扩展可能需要更新。';
+    statusEl.className = 'status warn';
+  } else {
+    statusEl.textContent = '';
+    statusEl.className = 'status';
+  }
   updatedEl.textContent = `更新于 ${formatClock(snapshot.fetchedAt)}`;
 }
 
-function renderUnavailable(message: string, tone: 'warn' | 'error' = 'warn'): void {
-  clearPool(views.weekly);
-  clearPool(views['five-hour']);
-  tierEl.textContent = '—';
+function renderUnavailable(
+  message: string,
+  tone: 'warn' | 'error' = 'warn',
+  fallback?: UsageSnapshot,
+): void {
+  if (fallback) {
+    renderPoolsFromSnapshot(fallback);
+  } else {
+    clearPool(views.weekly);
+    clearPool(views['five-hour']);
+    tierEl.textContent = '—';
+  }
   statusEl.textContent = message;
   statusEl.className = `status ${tone}`;
 }
@@ -138,16 +199,22 @@ function render(state: UsageState | undefined): void {
     case 'signature-expired':
       renderUnavailable(
         `接口签名已失效（HTTP ${state.status}）。Gemini 前端可能已更新，扩展需要跟进。`,
+        'warn',
+        state.lastSnapshot,
       );
-      updatedEl.textContent = `更新于 ${formatClock(state.fetchedAt)}`;
+      updatedEl.textContent = state.lastSnapshot
+        ? `上次成功 ${formatClock(state.lastSnapshot.fetchedAt)} · 失效于 ${formatClock(state.fetchedAt)}`
+        : `更新于 ${formatClock(state.fetchedAt)}`;
       return;
     case 'no-data':
       renderUnavailable('账号没有返回用量数据（可能未登录，或该账号不显示限额）。');
       updatedEl.textContent = `更新于 ${formatClock(state.fetchedAt)}`;
       return;
     case 'error':
-      renderUnavailable(`获取失败：${state.message}`, 'error');
-      updatedEl.textContent = `更新于 ${formatClock(state.fetchedAt)}`;
+      renderUnavailable(`获取失败：${state.message}`, 'error', state.lastSnapshot);
+      updatedEl.textContent = state.lastSnapshot
+        ? `上次成功 ${formatClock(state.lastSnapshot.fetchedAt)} · 失败于 ${formatClock(state.fetchedAt)}`
+        : `更新于 ${formatClock(state.fetchedAt)}`;
       return;
   }
 }
@@ -158,11 +225,19 @@ async function readState(): Promise<UsageState | undefined> {
 }
 
 async function renderFromStorage(): Promise<void> {
-  render(await readState());
+  try {
+    render(await readState());
+  } catch (error) {
+    renderUnavailable(
+      `读取本地缓存失败：${error instanceof Error ? error.message : String(error)}`,
+      'error',
+    );
+  }
 }
 
 async function refresh(): Promise<void> {
   refreshButton.disabled = true;
+  refreshButton.dataset.loading = 'true';
   hintEl.textContent = '正在刷新…';
 
   try {
@@ -172,8 +247,6 @@ async function refresh(): Promise<void> {
       hintEl.textContent = '没有打开的 Gemini 标签页，先打开 gemini.google.com 再刷新。';
     } else if (reply.refreshed === 0) {
       hintEl.textContent = 'Gemini 页面还没准备好，刷新一下页面再试。';
-    } else if (reply.refreshed < reply.tabs) {
-      hintEl.textContent = `已刷新 ${reply.refreshed}/${reply.tabs} 个标签页。`;
     } else {
       hintEl.textContent = `已刷新 ${reply.refreshed} 个标签页。`;
     }
@@ -181,6 +254,7 @@ async function refresh(): Promise<void> {
     hintEl.textContent = `刷新失败：${error instanceof Error ? error.message : String(error)}`;
   } finally {
     refreshButton.disabled = false;
+    delete refreshButton.dataset.loading;
     await renderFromStorage();
   }
 }

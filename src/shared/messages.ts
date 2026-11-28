@@ -17,6 +17,8 @@ export type RefreshReply = {
   refreshed: number;
   /** 找到了多少个 Gemini 标签页。 */
   tabs: number;
+  /** 应答时的状态类别，便于调用方区分结果。 */
+  kind?: UsageState['kind'];
 };
 
 export const REFRESH_MESSAGE: RefreshRequest = { type: 'refresh-usage' };

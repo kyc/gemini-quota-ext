@@ -5,6 +5,9 @@ import path from 'node:path';
 
 const extensionPath = path.resolve('dist');
 
+const futureIso = (hoursFromNow) =>
+  new Date(Date.now() + hoursFromNow * 3_600_000).toISOString();
+
 const payload = [
   {
     data: {
@@ -18,12 +21,12 @@ const payload = [
               {
                 poolType: 'GXU_WEEKLY',
                 percentageUsed: 0.0085,
-                gxu: { windowRefreshesAt: '2026-12-01T00:00:00Z' },
+                gxu: { windowRefreshesAt: futureIso(96) },
               },
               {
                 poolType: 'GXU_FIVE_HOURLY',
                 percentageUsed: 0,
-                gxu: { windowRefreshesAt: '2026-11-28T12:00:00Z' },
+                gxu: { windowRefreshesAt: futureIso(3) },
               },
             ],
           },
@@ -35,7 +38,7 @@ const payload = [
 
 const context = await chromium.launchPersistentContext('', {
   channel: 'chromium',
-  viewport: { width: 300, height: 430 },
+  viewport: { width: 328, height: 360 },
   args: [
     `--disable-extensions-except=${extensionPath}`,
     `--load-extension=${extensionPath}`,
@@ -67,9 +70,10 @@ await page.goto('https://gemini.google.com/app');
 
 const popup = await context.newPage();
 await popup.goto(`chrome-extension://${extensionId}/popup.html`);
-await popup.locator('#weekly-percent').waitFor();
-await popup.waitForTimeout(300);
-await popup.screenshot({ path: 'docs/popup-preview.png' });
+await popup.waitForFunction(
+  () => document.querySelector('#weekly-percent')?.textContent?.trim() !== '—',
+);
+await popup.locator('.popup').screenshot({ path: 'docs/popup-preview.png' });
 
 console.log(
   '[screenshot] docs/popup-preview.png',
