@@ -147,3 +147,54 @@ const pools = Object.fromEntries(info.pools.map((p) => [p.poolType, p]));
 // pools.GXU_FIVE_HOURLY.percentageUsed  -> 0..1
 // pools.GXU_WEEKLY.percentageUsed
 ```
+
+---
+
+## 附录：同站其他内部接口（2026-11-28 从 bundle 提取）
+
+来源：抓 `https://gemini.google.com/app` 的匿名 shell（未登录也能拿到），再下载主 bundle
+（`BardChatUi...`，5.7 MB），用 `kc:"<rpcid>",rc:"<service.method>"` 的注册表格式提取，
+共 **297 条**。这批是 `batchexecute` 的 RPC，不是 GraphQL：
+
+| 服务 | 条数 | 说明 |
+|---|---:|---|
+| `BardFrontendService` | 209 | 对话、生成、配额、任务、Gems、Notebook、技能、记忆等 |
+| `InternalPeopleService` | 55 | 联系人 / 通讯录（共享基础库，与 Gemini 功能无直接关系） |
+| `FootprintsTransparencyAndControlService` | 17 | 隐私足迹、同意流 |
+| `ConsentPrimitiveDataService` | 11 | 同意与实验开关 |
+| `DasherGrowthPromotionService` | 5 | 套餐推荐 / 免费转付费促销 |
+
+### 配额与账号相关（最值得关注）
+
+| rpcid | 方法 | 推测用途 |
+|---|---|---|
+| `otAQ7b` | `BardFrontendService.GetUserStatus` | 账号状态（档位、可用性） |
+| `ESY5D` | `BardFrontendService.ReadUserPreferences` | 用户偏好；`/usage` 页面上实际观测到调用 |
+| `L5adhe` | `BardFrontendService.UpdateUserPreferences` | 写偏好 |
+| `WTCNf` | `BardFrontendService.ReadUserProfile` | 账号资料 |
+| `aPya6c` | `BardFrontendService.CheckQuota` | 通用配额检查 |
+| `qpEbW` | `BardFrontendService.CheckGeminiQuota` | Gemini 配额检查 |
+| `fgWMye` | `BardFrontendService.ConsumeGeminiQuota` | 扣减配额（写操作，勿试） |
+| `MyzX6c` | `BardFrontendService.CheckGxuBudget` | GXU 预算（与 `GXU_*` 池同源） |
+| `VxUbXb` | `BardFrontendService.CheckModeFeatureQuota` | 按模式/功能查配额 |
+| `yrsZZd` | `BardFrontendService.GetStorageQuota` | 存储配额（附件/文件） |
+| `maGuAc` | `BardFrontendService.GetAdvancedZsUpsell` | 升级推荐（GraphQL 里也有同类入口） |
+
+### 其他数据域（举例）
+
+- 对话：`ListConversations` (`MaZiqc`)、`GetConversationTurn` (`EqPOKe`)、`DeleteConversation` (`GzXR5e`)、`SearchConversations` (`qNCTkf`)
+- 生成：`StreamGenerate` (`RxAFq`)、`AbortGeneration` (`NkpXw`)
+- 任务：`CreateTask`、`GetAllTasks`、`PauseTask`、`ResumeTask`
+- Gems：`CreateBot`、`ListBots`、`UpdateBotMetadata`、`GetBotAcl`
+- Notebook / 技能：`ListNotebooks`、`CreateManagedSkill`、`ListManagedSkills`
+- 记忆 / 目标：`RetrieveMemories`、`ListGoals`、`CreateRemySchedule`
+- 文件与产物：`ProcessFile`、`ListArtifactVersions`、`DownloadGeneratedImage`
+
+### 调用方式与风险
+
+- `batchexecute` 需要页面里的 `at` 令牌（通常来自 `WIZ_global_data`），请求体是
+  `f.req=[[["<rpcid>","<json 参数>",null,"generic"]]]&at=<token>`；字段 schema 在 bundle 的
+  序列化器里，未逐个逆向。
+- 只有 `ESY5D` 在真实 `/usage` 流量里被观测到；其余条目来自前端注册表，
+  **方法名可信，参数/响应结构未验证**。
+- `ConsumeGeminiQuota` 这类写操作不要调用。
