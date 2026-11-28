@@ -198,3 +198,38 @@ const pools = Object.fromEntries(info.pools.map((p) => [p.poolType, p]));
 - 只有 `ESY5D` 在真实 `/usage` 流量里被观测到；其余条目来自前端注册表，
   **方法名可信，参数/响应结构未验证**。
 - `ConsumeGeminiQuota` 这类写操作不要调用。
+
+---
+
+## 实测：6 个只读配额 RPC（2026-11-28，登录态）
+
+在真实页面里用 `window.WIZ_global_data.SNlM0e` 作为 `at` 令牌直接调
+`/_/BardChatUi/data/batchexecute`，参数用 `[]`，**六个全部返回 200**：
+
+| RPC | 真实返回（截断） | 结论 |
+|---|---|---|
+| `yrsZZd` GetStorageQuota | `[[1, 3221225472, 16106127360, null, [1700000000, 0]]]` | 存储配额：**已用字节 / 总配额字节**（示例：3 GiB / 15 GiB，数值已脱敏） |
+| `MyzX6c` CheckGxuBudget | `[false, [[45,true,0,0,null,1], [47,true,0,0,null,1], … 共 33 条]]` | 33 个功能各一条预算：`[功能id, 是否启用, 数值, 0, null, 1]` |
+| `VxUbXb` CheckModeFeatureQuota | `[null,null,[[44,null,1,"你已用完此功能的所有请求配额。你的配额即将重置。",[1]],[5,null,1,"…"]],0,null,null,0,false,false]` | 功能 44、5 当前配额耗尽，**带官方用户文案** |
+| `aPya6c` CheckQuota | `[false, 0, []]` | 布尔（是否超限）+ 计数 + 列表，语义未完全确定 |
+| `qpEbW` CheckGeminiQuota | `[[[[],2,0]], ""]` | 嵌套结构，语义未解 |
+| `otAQ7b` GetUserStatus | 25 元素数组：含 114 个功能 id、22 个 16-hex 标识、84 字符字符串 | 账号能力位图，语义未解 |
+
+### 已知与未知
+
+- **已知**：字段形状、调用方式、`GetStorageQuota` 的字节语义（可直接做进度条）。
+- **未知**：`gxuBudget` / `modeFeatureQuota` 里的功能 id（0–47 之间）**没有名称映射**。
+  bundle 里只有序列化器（`qc:_.vGb, zc:_.tGb`），没法直接从 minified 代码读出 id 名称。
+  要解出来，得结合 UI 逐个触发、或继续逆向 proto 字段。
+- `CheckModeFeatureQuota` 的第二位为 `1` 且第三条文案非空时，表示该功能配额已耗尽；
+  这条文案可以直接抄给用户看，比自己编措辞准确。
+- 这些都是**登录态、同源**调用；`at` 令牌来自页面，扩展里从 `WIZ_global_data` 读即可。
+
+### 对扩展的可用性
+
+| 想加的能力 | 用哪个 | 成本 |
+|---|---|---|
+| 显示附件存储占用（已用 / 总配额 GB） | `yrsZZd` | 低，字段稳定 |
+| 显示「哪些功能配额用完」 | `VxUbXb` | 中，需要 id→名称映射 |
+| 按功能显示预算 | `MyzX6c` | 中，同上 |
+| 账号档位/能力 | GraphQL 已有 | 已完成 |
