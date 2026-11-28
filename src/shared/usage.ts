@@ -10,6 +10,9 @@ export const USAGE_ENDPOINT =
 
 export const USAGE_STATE_KEY = 'usageState';
 
+/** 页面自动刷新时，快照多久内视为新鲜、跳过重复请求。 */
+export const USAGE_FRESH_MS = 60_000;
+
 export type PoolType = 'GXU_WEEKLY' | 'GXU_FIVE_HOURLY';
 
 export interface UsagePool {
@@ -32,6 +35,12 @@ export type UsageState =
   | { kind: 'no-data'; fetchedAt: number }
   | { kind: 'error'; message: string; fetchedAt: number };
 
+/** 解析结果：把「接口出错」和「账号没有数据」分开，避免把前者说成后者。 */
+export type ParseResult =
+  | { kind: 'ok'; snapshot: UsageSnapshot }
+  | { kind: 'no-data' }
+  | { kind: 'error'; message: string };
+
 interface GraphqlPool {
   poolType?: unknown;
   percentageUsed?: unknown;
@@ -39,6 +48,7 @@ interface GraphqlPool {
 }
 
 interface GraphqlPayload {
+  errors?: unknown;
   data?: {
     viewer?: {
       rpcs?: {
@@ -64,32 +74,55 @@ function toPool(raw: GraphqlPool): UsagePool | null {
   };
 }
 
+/** 从 GraphQL 响应的 `errors` 数组里取第一条 message；没有则返回 null。 */
+function firstGraphqlError(parsed: unknown): string | null {
+  const candidates = Array.isArray(parsed) ? parsed : [parsed];
+  for (const candidate of candidates) {
+    const errors = (candidate as GraphqlPayload | null)?.errors;
+    if (!Array.isArray(errors) || errors.length === 0) continue;
+    const first = errors[0] as { message?: unknown } | undefined;
+    return typeof first?.message === 'string' ? first.message.slice(0, 200) : 'unknown error';
+  }
+  return null;
+}
+
 /**
  * 解析 GraphQL 响应文本。
- * 返回 null 表示响应里没有 `getUsageInfo`（账号不可见或未登录），
- * 调用方必须当成「无数据」而不是「用量 0%」。
+ *
+ * - 非 JSON / 含 `errors` → `error`（Google 改版返回 HTML、或接口报错）。
+ * - JSON 正常但缺 `getUsageInfo` → `no-data`（未登录 / 账号不显示限额）。
+ *
+ * 两者都不能当成「用量 0%」。
  */
-export function parseUsageResponse(text: string, fetchedAt = Date.now()): UsageSnapshot | null {
+export function parseUsageResponse(text: string, fetchedAt = Date.now()): ParseResult {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
-    return null;
+    return { kind: 'error', message: '响应不是 JSON（可能被重定向到登录页或错误页）' };
+  }
+
+  const graphqlError = firstGraphqlError(parsed);
+  if (graphqlError) {
+    return { kind: 'error', message: `接口返回错误：${graphqlError}` };
   }
 
   const first = Array.isArray(parsed) ? parsed[0] : parsed;
   const info = (first as GraphqlPayload)?.data?.viewer?.rpcs?.getUsageInfo;
-  if (!info || !Array.isArray(info.pools)) return null;
+  if (!info || !Array.isArray(info.pools)) return { kind: 'no-data' };
 
   const pools = info.pools
     .map((pool) => toPool(pool as GraphqlPool))
     .filter((pool): pool is UsagePool => pool !== null);
 
-  if (pools.length === 0) return null;
+  if (pools.length === 0) return { kind: 'no-data' };
 
   return {
-    subscriptionTier: typeof info.subscriptionTier === 'string' ? info.subscriptionTier : 'UNKNOWN',
-    pools,
-    fetchedAt,
+    kind: 'ok',
+    snapshot: {
+      subscriptionTier: typeof info.subscriptionTier === 'string' ? info.subscriptionTier : 'UNKNOWN',
+      pools,
+      fetchedAt,
+    },
   };
 }

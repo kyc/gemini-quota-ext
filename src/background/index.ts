@@ -1,4 +1,4 @@
-import { REFRESH_MESSAGE, type RefreshReply } from '../shared/messages';
+import { REFRESH_MESSAGE, type RefreshAck, type RefreshReply } from '../shared/messages';
 
 // background 只做转发：用量接口要的是页面同源请求携带的 Cookie，
 // 在 Service Worker 里跨站请求并不等价（SameSite 限制），所以抓取放在 content script。
@@ -13,12 +13,15 @@ chrome.runtime.onMessage.addListener(
 
     void (async () => {
       const tabs = await chrome.tabs.query({ url: ['https://gemini.google.com/*'] });
+
       const replies = await Promise.all(
-        tabs.map(async (tab) => {
+        tabs.map(async (tab): Promise<RefreshAck | null> => {
           if (tab.id === undefined) return null;
           try {
-            // content script 刷新成功会返回快照，失败/未注入则返回 null 或抛错。
-            return (await chrome.tabs.sendMessage(tab.id, REFRESH_MESSAGE)) ?? null;
+            // content script 对成功/失败都会应答；没有应答才是「页面没准备好」。
+            return ((await chrome.tabs.sendMessage(tab.id, REFRESH_MESSAGE)) as
+              | RefreshAck
+              | undefined) ?? null;
           } catch {
             return null;
           }

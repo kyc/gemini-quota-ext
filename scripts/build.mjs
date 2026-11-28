@@ -2,6 +2,7 @@
 // 构建 dist/：三个入口分别打包（content/popup 为 IIFE，background 为 ESM），再拷贝静态资源。
 import { build, context } from 'esbuild';
 import { cp, mkdir, rm } from 'node:fs/promises';
+import { watch as watchFs } from 'node:fs';
 import path from 'node:path';
 
 const root = process.cwd();
@@ -32,9 +33,35 @@ async function copyStatic() {
   await cp(path.join(root, 'icons'), path.join(dist, 'icons'), { recursive: true });
 }
 
+/**
+ * watch 模式下同步静态资源（manifest / popup html+css / icons）。
+ * 监听目录而不是单个文件：编辑器常见的「写临时文件再 rename」会让文件级 watcher 失效。
+ */
+function watchStatic() {
+  let timer;
+
+  const schedule = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      void copyStatic()
+        .then(() => console.log('[build] static copied'))
+        .catch((error) => console.error('[build] static copy failed:', error));
+    }, 80);
+  };
+
+  watchFs(path.join(root, 'src/popup'), { recursive: true }, (_event, filename) => {
+    if (filename === null || /\.(html|css)$/.test(filename)) schedule();
+  });
+  watchFs(path.join(root, 'icons'), { recursive: true }, schedule);
+  watchFs(root, (_event, filename) => {
+    if (filename === 'manifest.json') schedule();
+  });
+}
+
 if (watch) {
   await mkdir(dist, { recursive: true });
   await copyStatic();
+  watchStatic();
 
   const contexts = await Promise.all(
     entries.map((item) =>

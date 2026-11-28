@@ -139,7 +139,25 @@ test('响应缺少 getUsageInfo 时按“无数据”处理，不显示 0%', asy
   await expect(popup.locator('#weekly-percent')).toHaveText('—');
 });
 
-test('点击刷新会重新拉取并更新数值', async ({ context, extensionId }) => {
+test('200 但返回 HTML 错误页时归为错误，而不是“无数据”', async ({ context, extensionId }) => {
+  const page = await context.newPage();
+  await openFakeGemini(page, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><title>Sign in</title>',
+    }),
+  );
+
+  const popup = await openPopup(context, extensionId);
+  await expect(popup.locator('#status')).toContainText('响应不是 JSON');
+  await expect(popup.locator('#status')).toContainText('获取失败');
+});
+
+test('点击刷新会重新拉取并更新数值，且提示刷新了几个标签页', async ({
+  context,
+  extensionId,
+}) => {
   const page = await context.newPage();
   await openFakeGemini(page, (route, call) =>
     fulfillJson(route, usagePayload(call === 1 ? 0.0085 : 0.5)),
@@ -150,4 +168,50 @@ test('点击刷新会重新拉取并更新数值', async ({ context, extensionId
 
   await popup.click('#refresh');
   await expect(popup.locator('#weekly-percent')).toHaveText('50%');
+  await expect(popup.locator('#hint')).toHaveText('已刷新 1 个标签页。');
+});
+
+test('刷新失败（404）时仍算作“已响应”，不误报“页面没准备好”', async ({
+  context,
+  extensionId,
+}) => {
+  const page = await context.newPage();
+  await openFakeGemini(page, (route) =>
+    route.fulfill({
+      status: 404,
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><title>Error 404</title>',
+    }),
+  );
+
+  const popup = await openPopup(context, extensionId);
+  await expect(popup.locator('#status')).toContainText('接口签名已失效');
+
+  await popup.click('#refresh');
+  await expect(popup.locator('#hint')).toHaveText('已刷新 1 个标签页。');
+  await expect(popup.locator('#status')).toContainText('接口签名已失效');
+  await expect(popup.locator('#hint')).not.toContainText('还没准备好');
+});
+
+test('60 秒内重复打开的标签页跳过接口请求', async ({ context, extensionId }) => {
+  const calls = { count: 0 };
+
+  const first = await context.newPage();
+  await openFakeGemini(first, (route) => {
+    calls.count += 1;
+    return fulfillJson(route, usagePayload(0.0085));
+  });
+
+  const popup = await openPopup(context, extensionId);
+  await expect(popup.locator('#weekly-percent')).toHaveText('1%');
+  expect(calls.count).toBe(1);
+
+  const second = await context.newPage();
+  await openFakeGemini(second, (route) => {
+    calls.count += 1;
+    return fulfillJson(route, usagePayload(0.5));
+  });
+
+  await second.waitForTimeout(800);
+  expect(calls.count).toBe(1);
 });

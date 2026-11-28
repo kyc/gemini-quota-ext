@@ -1,13 +1,19 @@
-/** popup / background / content script 之间的消息协议。 */
+import type { UsageState } from './usage';
 
 /** popup → background：刷新所有 Gemini 标签页里的用量。 */
 export type RefreshRequest = { type: 'refresh-usage' };
 
-/** background → content script：就地刷新（同一个载荷）。 */
-export type RefreshContentRequest = { type: 'refresh-usage' };
+/**
+ * content script 对刷新请求的应答。
+ * 只要应答返回就说明页面响应了——即使本次拉取失败，也要区别于「页面没响应」，
+ * 否则 popup 会把「签名失效」误报成「页面还没准备好」。
+ */
+export interface RefreshAck {
+  kind: UsageState['kind'];
+}
 
 export type RefreshReply = {
-  /** 有多少个标签页成功响应。 */
+  /** 有多少个标签页应答了（含失败应答）。 */
   refreshed: number;
   /** 找到了多少个 Gemini 标签页。 */
   tabs: number;

@@ -23,7 +23,9 @@ Chrome Manifest V3 扩展：popup 展示 Gemini 用量限额（每周 + 5 小时
 
 - **不要用 background 跨站 fetch**：接口依赖页面同源 Cookie（SameSite），Service Worker 里不等价。
 - **404 必须单列**：`query_signature` 是 persisted query 哈希，会随 Gemini 前端构建轮换；失效返回 404 而不是 JSON error。
+- **非 JSON / 含 `errors` → `error`**：Google 返回登录页或错误页时是 200 + HTML，不能归成「无数据」。
 - **200 但无 `getUsageInfo` ≠ 0%**：账号不可见/未登录时响应正常但缺该字段，必须显示「无数据」。
+- **刷新计数按「应答」而不是「成功」**：content script 失败也要回 ack，否则 popup 会把签名失效误报成「页面还没准备好」。
 - **variables 不能省**：那串 upsell 变量是用量数据的开关，删掉任何一个都不会返回 `getUsageInfo`（实测）。
 - 百分比按 Gemini 的方式向上取整（`Math.ceil`）；时间戳是 UTC，按本地时区渲染。
 - manifest 权限保持最小：只有 `storage` + `https://gemini.google.com/*`；不读 Cookie、不申请 `tabs`。
