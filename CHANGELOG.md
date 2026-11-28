@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.1.1] - 2026-11-28
+
+### Changed
+
+- Automatically refresh quota data when opening the popup whenever cached data is missing, stale (>= 60s), or non-ok, while reusing fresh snapshots within 60 seconds without redundant API requests.
+- Forward the `force` flag across the background service worker and content script so popup auto-refresh shares `inFlight` requests and 60s freshness checks, while clicking "Refresh" continues to force a fresh fetch.
+- Preserve cached values and show a clear hint when auto-refresh runs with no open Gemini tabs.
+
 ## [0.1.0] - 2026-11-28
 
 ### Added
