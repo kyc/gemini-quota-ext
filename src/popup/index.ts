@@ -1,5 +1,10 @@
-import { REFRESH_MESSAGE, type RefreshReply } from '../shared/messages';
 import {
+  AUTO_REFRESH_MESSAGE,
+  REFRESH_MESSAGE,
+  type RefreshReply,
+} from '../shared/messages';
+import {
+  isFreshUsageState,
   toDisplayPercent,
   USAGE_STATE_KEY,
   type UsagePool,
@@ -224,39 +229,61 @@ async function readState(): Promise<UsageState | undefined> {
   return stored[USAGE_STATE_KEY] as UsageState | undefined;
 }
 
-async function renderFromStorage(): Promise<void> {
+async function renderFromStorage(): Promise<UsageState | undefined> {
   try {
-    render(await readState());
+    const state = await readState();
+    render(state);
+    return state;
   } catch (error) {
     renderUnavailable(
       `读取本地缓存失败：${error instanceof Error ? error.message : String(error)}`,
       'error',
     );
+    return undefined;
   }
 }
 
-async function refresh(): Promise<void> {
+let refreshing = false;
+
+async function refresh(options: { auto?: boolean } = {}): Promise<void> {
+  if (refreshing) return;
+  refreshing = true;
+  const auto = options.auto === true;
+
   refreshButton.disabled = true;
   refreshButton.dataset.loading = 'true';
   hintEl.textContent = '正在刷新…';
 
   try {
-    const reply = (await chrome.runtime.sendMessage(REFRESH_MESSAGE)) as RefreshReply | undefined;
+    const message = auto ? AUTO_REFRESH_MESSAGE : REFRESH_MESSAGE;
+    const reply = (await chrome.runtime.sendMessage(message)) as RefreshReply | undefined;
 
     if (!reply || reply.tabs === 0) {
-      hintEl.textContent = '没有打开的 Gemini 标签页，先打开 gemini.google.com 再刷新。';
+      if (auto) {
+        const existing = await readState().catch(() => undefined);
+        hintEl.textContent = existing ? '未打开 Gemini 标签页，当前显示上次缓存。' : '';
+      } else {
+        hintEl.textContent = '没有打开的 Gemini 标签页，先打开 gemini.google.com 再刷新。';
+      }
     } else if (reply.refreshed === 0) {
       hintEl.textContent = 'Gemini 页面还没准备好，刷新一下页面再试。';
     } else {
-      hintEl.textContent = `已刷新 ${reply.refreshed} 个标签页。`;
+      hintEl.textContent = auto ? '' : `已刷新 ${reply.refreshed} 个标签页。`;
     }
   } catch (error) {
     hintEl.textContent = `刷新失败：${error instanceof Error ? error.message : String(error)}`;
   } finally {
+    refreshing = false;
     refreshButton.disabled = false;
     delete refreshButton.dataset.loading;
     await renderFromStorage();
   }
+}
+
+async function init(): Promise<void> {
+  const state = await renderFromStorage();
+  if (isFreshUsageState(state)) return;
+  await refresh({ auto: true });
 }
 
 refreshButton.addEventListener('click', () => {
@@ -272,4 +299,4 @@ chrome.storage.onChanged.addListener((changes, area) => {
   render(changes[USAGE_STATE_KEY].newValue as UsageState | undefined);
 });
 
-void renderFromStorage();
+void init();

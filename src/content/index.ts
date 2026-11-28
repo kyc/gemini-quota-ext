@@ -1,7 +1,7 @@
-import { REFRESH_MESSAGE, type RefreshAck } from '../shared/messages';
+import { REFRESH_MESSAGE, type RefreshAck, type RefreshRequest } from '../shared/messages';
 import {
+  isFreshUsageState,
   parseUsageResponse,
-  USAGE_FRESH_MS,
   USAGE_STATE_KEY,
   usageEndpointForPath,
   type UsageSnapshot,
@@ -108,7 +108,7 @@ async function refresh(force: boolean): Promise<RefreshAck> {
     try {
       const stored = await chrome.storage.local.get(USAGE_STATE_KEY);
       const state = stored[USAGE_STATE_KEY] as UsageState | undefined;
-      if (state?.kind === 'ok' && Date.now() - state.snapshot.fetchedAt < USAGE_FRESH_MS) {
+      if (isFreshUsageState(state)) {
         return OK_ACK;
       }
     } catch {
@@ -121,14 +121,16 @@ async function refresh(force: boolean): Promise<RefreshAck> {
 
 chrome.runtime.onMessage.addListener(
   (
-    message: { type?: string } | undefined,
+    message: Partial<RefreshRequest> | undefined,
     _sender: chrome.runtime.MessageSender,
     sendResponse: (ack: RefreshAck) => void,
   ): boolean => {
     if (message?.type !== REFRESH_MESSAGE.type) return false;
 
-    // 显式刷新一定重新请求；失败也要应答，否则 background 分不清「没响应」和「响应了但失败」。
-    void refresh(true).then(sendResponse, () => sendResponse(ERROR_ACK));
+    // 手动刷新（force !== false）绕过缓存检查；自动刷新允许复用 60s 缓存与 inFlight。
+    // 失败也要应答，否则 background 分不清「没响应」和「响应了但失败」。
+    const force = message.force !== false;
+    void refresh(force).then(sendResponse, () => sendResponse(ERROR_ACK));
     return true;
   },
 );

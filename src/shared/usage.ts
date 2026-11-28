@@ -20,7 +20,7 @@ export function usageEndpointForPath(pathname: string): string {
 
 export const USAGE_STATE_KEY = 'usageState';
 
-/** 页面自动刷新时，快照多久内视为新鲜、跳过重复请求。 */
+/** 自动刷新（页面加载或打开 popup）时，快照多久内视为新鲜、跳过重复请求。 */
 export const USAGE_FRESH_MS = 60_000;
 
 export type PoolType = 'GXU_WEEKLY' | 'GXU_FIVE_HOURLY';
@@ -44,6 +44,16 @@ export type UsageState =
   | { kind: 'signature-expired'; status: number; fetchedAt: number; lastSnapshot?: UsageSnapshot }
   | { kind: 'no-data'; fetchedAt: number }
   | { kind: 'error'; message: string; fetchedAt: number; lastSnapshot?: UsageSnapshot };
+
+/** 判断已有状态是否为仍在新鲜期内的有效快照。 */
+export function isFreshUsageState(
+  state: UsageState | undefined,
+  now = Date.now(),
+): boolean {
+  if (state?.kind !== 'ok') return false;
+  const age = now - state.snapshot.fetchedAt;
+  return age >= 0 && age < USAGE_FRESH_MS;
+}
 
 /** 按 Gemini 界面规则向上取整（0.85% -> 1%），并消除 IEEE-754 乘法尾差（如 0.14 * 100）。 */
 export function toDisplayPercent(percentageUsed: number): number {

@@ -16,8 +16,8 @@ Chrome Manifest V3 扩展：popup 展示 Gemini 用量限额（每周 + 5 小时
 
 1. content script 在 `gemini.google.com` 上按当前路径调用 `usageEndpointForPath(location.pathname)`（兼容 `/u/<n>/` 多账号），带 15s 超时同源 `fetch`，自动携带页面 Cookie。
 2. 解析结果经时间戳防乱序校验后写入 `chrome.storage.local` 的 `usageState`（`ok` / `signature-expired` / `no-data` / `error`）；瞬时错误与签名失效时继承 `lastSnapshot`。
-3. popup 读 storage 渲染，并监听 `storage.onChanged` 实时更新。
-4. popup 的「刷新」→ background 查询 Gemini 标签页并按活动/非休眠优先级排序 → 顺序转发给 content script，首个应答即止 → 重新拉取并落盘。
+3. popup 打开时先读 storage 渲染缓存并监听 `storage.onChanged` 实时更新；若有效快照仍在 60 秒内则直接复用，否则发送自动刷新（`force: false`）。
+4. popup 自动刷新（`force: false`）或手动点击「刷新」（默认 `force: true`）→ background 查询 Gemini 标签页并按活动/非休眠优先级排序 → 顺序转发给 content script，首个应答即止 → 重新拉取并落盘。
 
 ## 必须遵守
 

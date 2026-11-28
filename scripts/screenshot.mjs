@@ -70,9 +70,11 @@ await page.goto('https://gemini.google.com/app');
 
 const popup = await context.newPage();
 await popup.goto(`chrome-extension://${extensionId}/popup.html`);
-await popup.waitForFunction(
-  () => document.querySelector('#weekly-percent')?.textContent?.trim() !== '—',
-);
+await popup.waitForFunction(() => {
+  const percent = document.querySelector('#weekly-percent')?.textContent?.trim();
+  const refreshBtn = document.querySelector('#refresh');
+  return percent && percent !== '—' && !(refreshBtn instanceof HTMLButtonElement && refreshBtn.disabled);
+});
 await popup.locator('.popup').screenshot({ path: 'docs/popup-preview.png' });
 
 console.log(

@@ -1,9 +1,12 @@
 import { expect, test } from '@playwright/test';
 import {
+  isFreshUsageState,
   parseUsageResponse,
   toDisplayPercent,
   USAGE_ENDPOINT,
+  USAGE_FRESH_MS,
   usageEndpointForPath,
+  type UsageState,
 } from '../src/shared/usage';
 
 test.describe('parseUsageResponse', () => {
@@ -134,6 +137,30 @@ test.describe('toDisplayPercent', () => {
     expect(toDisplayPercent(1)).toBe(100);
     expect(toDisplayPercent(-0.5)).toBe(0);
     expect(toDisplayPercent(1.5)).toBe(100);
+  });
+});
+
+test.describe('isFreshUsageState', () => {
+  const now = 1_700_000_000_000;
+  const okAt = (fetchedAt: number): UsageState => ({
+    kind: 'ok',
+    snapshot: { subscriptionTier: 'TIER0', pools: [], fetchedAt },
+  });
+
+  test('仅在 ok 状态且距今 [0, USAGE_FRESH_MS) 内视为新鲜', () => {
+    expect(isFreshUsageState(okAt(now), now)).toBe(true);
+    expect(isFreshUsageState(okAt(now - (USAGE_FRESH_MS - 1)), now)).toBe(true);
+    expect(isFreshUsageState(okAt(now - USAGE_FRESH_MS), now)).toBe(false);
+    expect(isFreshUsageState(okAt(now - USAGE_FRESH_MS - 10_000), now)).toBe(false);
+    expect(isFreshUsageState(okAt(now + 1_000), now)).toBe(false);
+    expect(isFreshUsageState(undefined, now)).toBe(false);
+    expect(isFreshUsageState({ kind: 'no-data', fetchedAt: now }, now)).toBe(false);
+    expect(isFreshUsageState({ kind: 'error', message: 'HTTP 500', fetchedAt: now }, now)).toBe(
+      false,
+    );
+    expect(
+      isFreshUsageState({ kind: 'signature-expired', status: 404, fetchedAt: now }, now),
+    ).toBe(false);
   });
 });
 

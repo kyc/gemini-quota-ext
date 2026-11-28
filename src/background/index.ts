@@ -1,4 +1,10 @@
-import { REFRESH_MESSAGE, type RefreshAck, type RefreshReply } from '../shared/messages';
+import {
+  AUTO_REFRESH_MESSAGE,
+  REFRESH_MESSAGE,
+  type RefreshAck,
+  type RefreshReply,
+  type RefreshRequest,
+} from '../shared/messages';
 
 // background 只做转发：用量接口要的是页面同源请求携带的 Cookie，
 // 在 Service Worker 里跨站请求并不等价（SameSite 限制），所以抓取放在 content script。
@@ -12,11 +18,12 @@ function tabPriority(tab: chrome.tabs.Tab): number {
 
 chrome.runtime.onMessage.addListener(
   (
-    message: { type?: string } | undefined,
+    message: Partial<RefreshRequest> | undefined,
     _sender: chrome.runtime.MessageSender,
     sendResponse: (reply: RefreshReply) => void,
   ): boolean => {
     if (message?.type !== REFRESH_MESSAGE.type) return false;
+    const forwardMessage = message.force === false ? AUTO_REFRESH_MESSAGE : REFRESH_MESSAGE;
 
     void (async () => {
       try {
@@ -29,7 +36,7 @@ chrome.runtime.onMessage.addListener(
           if (tab.id === undefined) continue;
           try {
             // content script 对成功/失败都会应答；没有应答才是「页面没准备好」。
-            const ack = (await chrome.tabs.sendMessage(tab.id, REFRESH_MESSAGE)) as
+            const ack = (await chrome.tabs.sendMessage(tab.id, forwardMessage)) as
               | RefreshAck
               | undefined;
             if (ack) {

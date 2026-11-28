@@ -101,6 +101,23 @@ async function openPopup(context: BrowserContext, extensionId: string): Promise<
   return popup;
 }
 
+/** 将本地缓存快照的 fetchedAt 调整为已过期，模拟超过 60 秒后再打开 popup。 */
+async function expireStoredSnapshot(popup: Page, ageMs = 65_000): Promise<void> {
+  await popup.evaluate(async (age) => {
+    const stored = await chrome.storage.local.get('usageState');
+    const state = stored.usageState as
+      | { kind: 'ok'; snapshot: { fetchedAt: number } }
+      | undefined;
+    if (state?.kind !== 'ok') throw new Error('expected ok usageState in storage');
+    await chrome.storage.local.set({
+      usageState: {
+        ...state,
+        snapshot: { ...state.snapshot, fetchedAt: Date.now() - age },
+      },
+    });
+  }, ageMs);
+}
+
 const fulfillJson = (route: Route, payload: unknown) =>
   route.fulfill({
     status: 200,
@@ -162,18 +179,55 @@ test('200 但返回 HTML 错误页时归为错误，而不是“无数据”', a
   await expect(popup.locator('#status')).toContainText('获取失败');
 });
 
+test('打开 popup 在 60 秒内复用缓存不请求接口，超过 60 秒自动刷新', async ({
+  context,
+  extensionId,
+}) => {
+  let weeklyUsed = 0.0085;
+  let calls = 0;
+  const page = await context.newPage();
+  await openFakeGemini(page, (route) => {
+    calls += 1;
+    return fulfillJson(route, usagePayload(weeklyUsed));
+  });
+
+  const firstPopup = await openPopup(context, extensionId);
+  await expect(firstPopup.locator('#weekly-percent')).toHaveText('1%');
+  await expect(firstPopup.locator('#refresh')).toBeEnabled();
+  expect(calls).toBe(1);
+
+  // 60 秒内再次打开 popup：复用本地缓存，不发接口请求。
+  weeklyUsed = 0.42;
+  const cachedPopup = await openPopup(context, extensionId);
+  await expect(cachedPopup.locator('#weekly-percent')).toHaveText('1%');
+  await expect(cachedPopup.locator('#refresh')).toBeEnabled();
+  expect(calls).toBe(1);
+  await cachedPopup.close();
+
+  // 缓存超过 60 秒后再打开 popup：自动刷新并展示最新配额。
+  await expireStoredSnapshot(firstPopup);
+  await firstPopup.close();
+
+  const refreshedPopup = await openPopup(context, extensionId);
+  await expect(refreshedPopup.locator('#weekly-percent')).toHaveText('42%');
+  await expect(refreshedPopup.locator('#refresh')).toBeEnabled();
+  await expect(refreshedPopup.locator('#hint')).toHaveText('');
+  expect(calls).toBe(2);
+});
+
 test('点击刷新会重新拉取并更新数值，且提示刷新了几个标签页', async ({
   context,
   extensionId,
 }) => {
+  let weeklyUsed = 0.0085;
   const page = await context.newPage();
-  await openFakeGemini(page, (route, call) =>
-    fulfillJson(route, usagePayload(call === 1 ? 0.0085 : 0.5)),
-  );
+  await openFakeGemini(page, (route) => fulfillJson(route, usagePayload(weeklyUsed)));
 
   const popup = await openPopup(context, extensionId);
   await expect(popup.locator('#weekly-percent')).toHaveText('1%');
+  await expect(popup.locator('#refresh')).toBeEnabled();
 
+  weeklyUsed = 0.5;
   await popup.click('#refresh');
   await expect(popup.locator('#weekly-percent')).toHaveText('50%');
   await expect(popup.locator('#hint')).toHaveText('已刷新 1 个标签页。');
@@ -212,7 +266,8 @@ test('60 秒内重复打开的标签页跳过接口请求', async ({ context, ex
 
   const popup = await openPopup(context, extensionId);
   await expect(popup.locator('#weekly-percent')).toHaveText('1%');
-  expect(calls.count).toBe(1);
+  await expect(popup.locator('#refresh')).toBeEnabled();
+  const callsAfterOpen = calls.count;
 
   const second = await context.newPage();
   await openFakeGemini(second, (route) => {
@@ -221,19 +276,46 @@ test('60 秒内重复打开的标签页跳过接口请求', async ({ context, ex
   });
 
   // 关闭第一个标签页后再手动刷新：若 second 的 content script 已注入且自动加载跳过了请求，
-  // 手动刷新前 calls 应仍为 1，刷新后由 second 应答使 calls 变为 2 并更新为 50%。
+  // 手动刷新前 calls 应保持不变，刷新后由 second 应答使 calls +1 并更新为 50%。
   await first.close();
-  expect(calls.count).toBe(1);
+  expect(calls.count).toBe(callsAfterOpen);
 
   await popup.click('#refresh');
   await expect(popup.locator('#weekly-percent')).toHaveText('50%');
-  expect(calls.count).toBe(2);
+  expect(calls.count).toBe(callsAfterOpen + 1);
 });
 
 test('没有打开 Gemini 标签页时点击刷新给出明确提示', async ({ context, extensionId }) => {
   const popup = await openPopup(context, extensionId);
   await popup.click('#refresh');
   await expect(popup.locator('#hint')).toContainText('没有打开的 Gemini 标签页');
+});
+
+test('没有打开 Gemini 标签页但已有缓存时：60 秒内静默复用，过期后保留缓存并提示', async ({
+  context,
+  extensionId,
+}) => {
+  const page = await context.newPage();
+  await openFakeGemini(page, (route) => fulfillJson(route, usagePayload(0.0085)));
+
+  const firstPopup = await openPopup(context, extensionId);
+  await expect(firstPopup.locator('#weekly-percent')).toHaveText('1%');
+  await expect(firstPopup.locator('#refresh')).toBeEnabled();
+  await page.close();
+
+  // 60 秒内直接复用缓存，不弹出无标签页提示。
+  const freshPopup = await openPopup(context, extensionId);
+  await expect(freshPopup.locator('#weekly-percent')).toHaveText('1%');
+  await expect(freshPopup.locator('#hint')).toHaveText('');
+  await freshPopup.close();
+
+  // 超过 60 秒后尝试自动刷新，无 Gemini 标签页时保留缓存并给出提示。
+  await expireStoredSnapshot(firstPopup);
+  await firstPopup.close();
+
+  const stalePopup = await openPopup(context, extensionId);
+  await expect(stalePopup.locator('#weekly-percent')).toHaveText('1%');
+  await expect(stalePopup.locator('#hint')).toContainText('未打开 Gemini 标签页');
 });
 
 test('多个 Gemini 标签页打开时手动刷新只发一次接口请求', async ({ context, extensionId }) => {
@@ -247,7 +329,8 @@ test('多个 Gemini 标签页打开时手动刷新只发一次接口请求', asy
 
   const popup = await openPopup(context, extensionId);
   await expect(popup.locator('#weekly-percent')).toHaveText('1%');
-  expect(totalCalls).toBe(1);
+  await expect(popup.locator('#refresh')).toBeEnabled();
+  const callsBeforeManual = totalCalls;
 
   const second = await context.newPage();
   await openFakeGemini(second, (route) => {
@@ -257,22 +340,25 @@ test('多个 Gemini 标签页打开时手动刷新只发一次接口请求', asy
 
   await popup.click('#refresh');
   await expect(popup.locator('#hint')).toHaveText('已刷新 1 个标签页。');
-  expect(totalCalls).toBe(2);
+  expect(totalCalls).toBe(callsBeforeManual + 1);
 });
 
 test('已有有效快照后遇到瞬时 500 错误，保留上次数值并显示错误状态', async ({
   context,
   extensionId,
 }) => {
+  let failNext = false;
   const page = await context.newPage();
-  await openFakeGemini(page, (route, call) => {
-    if (call === 1) return fulfillJson(route, usagePayload(0.14));
+  await openFakeGemini(page, (route) => {
+    if (!failNext) return fulfillJson(route, usagePayload(0.14));
     return route.fulfill({ status: 500, contentType: 'text/plain', body: 'Internal Error' });
   });
 
   const popup = await openPopup(context, extensionId);
   await expect(popup.locator('#weekly-percent')).toHaveText('14%');
+  await expect(popup.locator('#refresh')).toBeEnabled();
 
+  failNext = true;
   await popup.click('#refresh');
   await expect(popup.locator('#status')).toContainText('HTTP 500');
   await expect(popup.locator('#weekly-percent')).toHaveText('14%');

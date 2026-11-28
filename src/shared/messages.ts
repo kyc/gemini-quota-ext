@@ -1,7 +1,11 @@
 import type { UsageState } from './usage';
 
-/** popup → background：刷新所有 Gemini 标签页里的用量。 */
-export type RefreshRequest = { type: 'refresh-usage' };
+/** popup → background → content：刷新 Gemini 标签页里的用量。 */
+export type RefreshRequest = {
+  type: 'refresh-usage';
+  /** 为 false 时允许命中 60 秒新鲜缓存；省略或为 true 时强制重新拉取。 */
+  force?: boolean;
+};
 
 /**
  * content script 对刷新请求的应答。
@@ -22,3 +26,4 @@ export type RefreshReply = {
 };
 
 export const REFRESH_MESSAGE: RefreshRequest = { type: 'refresh-usage' };
+export const AUTO_REFRESH_MESSAGE: RefreshRequest = { type: 'refresh-usage', force: false };
