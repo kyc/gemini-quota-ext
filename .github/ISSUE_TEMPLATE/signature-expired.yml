@@ -1,0 +1,39 @@
+name: 接口签名失效（HTTP 404）
+description: 反馈 Gemini 前端更新导致的 persisted query 签名失效
+title: '[signature] 接口签名失效（HTTP 404）'
+labels: ['bug', 'signature-expired']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Gemini 前端构建更新时可能轮换 `query_signature`，导致扩展显示「接口签名已失效（HTTP 404）」。
+        若方便，可在 `https://gemini.google.com/usage` 的 DevTools Network 面板中查找 `executeQuery` 请求并附上新的 `query_signature`。
+  - type: input
+    id: ext-version
+    attributes:
+      label: 扩展版本
+      placeholder: 例如 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: chrome-version
+    attributes:
+      label: 浏览器及版本
+      placeholder: 例如 Chrome 131
+    validations:
+      required: false
+  - type: input
+    id: page-path
+    attributes:
+      label: 访问路径
+      placeholder: 例如 /app 或 /u/1/usage
+    validations:
+      required: false
+  - type: textarea
+    id: new-signature
+    attributes:
+      label: 新的 query_signature（可选）
+      description: 仅粘贴 query_signature 参数值，切勿粘贴 Cookie、完整请求头或个人账号信息。
+      placeholder: URL 中的 query_signature=... 值
+    validations:
+      required: false

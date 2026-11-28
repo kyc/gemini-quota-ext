@@ -33,8 +33,7 @@ Chrome Manifest V3 扩展：popup 展示 Gemini 用量限额（每周 + 5 小时
 
 ## 验证扩展
 
-1. **DSH 内交互调试**：`mcp__chrome__install_extension("<项目绝对路径>/dist")` 拿扩展 id；
-   改代码后 `pnpm build` → `mcp__chrome__reload_extension(<id>)` → `mcp__chrome__list_console_messages`。
+1. **浏览器交互调试**：执行 `pnpm build` 后在 `chrome://extensions` 加载 `dist/`，改完代码重新构建并在扩展管理页点击刷新，通过 Service Worker 检查视图与页面 DevTools 核对日志。
 2. **回归**：`pnpm test`。用 Playwright 自带 Chromium（`playwright install chromium`），
    系统 Chrome 已移除 `--load-extension`，不能用来跑测试。
 3. **真实接口**：`docs/gemini-usage-api.md` 里有可直接粘贴到控制台的验证脚本。
